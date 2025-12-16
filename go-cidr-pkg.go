@@ -34,7 +34,7 @@ func (r *Range) familyLength() int {
 
 // ToIp returns the IP if the range is a single IP, otherwise returns nil
 func (r *Range) ToIp() net.IP {
-	if bytes.Equal(r.start, r.end) {
+	if r.start.Equal(r.end) {
 		return r.start
 	}
 	return nil
@@ -52,8 +52,42 @@ func (r *Range) ToIpNets() []*net.IPNet {
 		}
 
 		// Calculate maximum prefix length
-		cidr := max(prefixLength(xor(addOne(end), s)), ipBits-trailingZeros(s))
+		// Fix: The original code used addOne(end) which caused CIDR mask to be 1 bit shorter
+		// Correct algorithm: Find the largest CIDR block starting from s that doesn't exceed end
+
+		// Start with the maximum possible prefix based on trailing zeros of s
+		trailingZerosS := trailingZeros(s)
+		maxCidrFromStart := ipBits - trailingZerosS
+
+		// Calculate the range size (end - s + 1)
+		// We need to find the largest 2^n that fits in the range
+		// Start with the maximum CIDR and reduce until it fits
+		cidr := maxCidrFromStart
+		if cidr > ipBits {
+			cidr = ipBits
+		}
+
+		// Find the largest CIDR that fits the range
+		for cidr <= ipBits {
+			ipNet := &net.IPNet{IP: s, Mask: net.CIDRMask(cidr, ipBits)}
+			networkEnd := lastIp(ipNet)
+
+			// If network end doesn't exceed end, this CIDR is valid
+			if bytes.Compare(networkEnd, end) <= 0 {
+				break
+			}
+
+			// Otherwise, increase prefix length (reduce network size)
+			cidr++
+			if cidr > ipBits {
+				// Fallback: use maximum prefix
+				cidr = ipBits
+				break
+			}
+		}
+
 		ipNet := &net.IPNet{IP: s, Mask: net.CIDRMask(cidr, ipBits)}
+
 		result = append(result, ipNet)
 
 		tmp := lastIp(ipNet)
